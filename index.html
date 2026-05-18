@@ -17,6 +17,8 @@
     --radius-md: 8px;
     --radius-lg: 12px;
     --transition: 0.25s ease;
+    --danger: #ef4444;
+    --danger-hover: #dc2626;
   }
 
   [data-theme="light"] {
@@ -26,6 +28,8 @@
     --text-sub: #6b7280;
     --accent: #4f46e5;
     --border: #e5e7eb;
+    --danger: #dc2626;
+    --danger-hover: #b91c1c;
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -51,22 +55,25 @@
   h1 { font-size: 1.5rem; font-weight: 600; }
   
   .stats-summary {
-    background: var(--accent);
-    color: #fff;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
     padding: 20px;
     border-radius: var(--radius-lg);
     margin-bottom: 30px;
     font-size: 1.1rem;
     font-weight: 500;
-    box-shadow: 0 4px 12px rgba(99, 102, 241, 0.2);
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 15px;
   }
 
+  .btn-actions { display: flex; gap: 10px; }
+
   .btn-refresh {
-    background: rgba(255, 255, 255, 0.2);
-    border: 1px solid rgba(255, 255, 255, 0.4);
+    background: var(--accent);
+    border: none;
     color: #fff;
     padding: 8px 16px;
     border-radius: var(--radius-md);
@@ -75,7 +82,23 @@
     font-weight: 600;
     transition: var(--transition);
   }
-  .btn-refresh:hover { background: rgba(255, 255, 255, 0.3); }
+  .btn-refresh:hover { opacity: 0.9; }
+
+  .btn-delete-all {
+    background: transparent;
+    border: 1px solid var(--danger);
+    color: var(--danger);
+    padding: 8px 16px;
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    font-size: 0.9rem;
+    font-weight: 600;
+    transition: var(--transition);
+  }
+  .btn-delete-all:hover {
+    background: var(--danger);
+    color: #fff;
+  }
 
   .q-card {
     background: var(--card-bg);
@@ -99,6 +122,19 @@
   .bar-container { background: var(--border); height: 12px; border-radius: 6px; overflow: hidden; width: 100%; }
   .bar-fill { background: var(--accent); height: 100%; width: 0%; transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
 
+  /* 生データテーブル */
+  .table-wrap { overflow-x: auto; margin-top: 10px; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; text-align: left; }
+  .data-table th, .data-table td { padding: 12px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .data-table th { background: rgba(255,255,255,0.03); color: var(--text-main); font-weight: 600; }
+  [data-theme="light"] .data-table th { background: rgba(0,0,0,0.02); }
+  
+  .btn-delete-single {
+    background: transparent; border: 1px solid var(--danger); color: var(--danger);
+    padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 0.75rem; transition: var(--transition);
+  }
+  .btn-delete-single:hover { background: var(--danger); color: #fff; }
+
   .loading { text-align: center; padding: 40px; color: var(--text-sub); font-size: 1.1rem; }
   
   .theme-btn {
@@ -117,19 +153,29 @@
 
   <div class="stats-summary">
     <div>現在の総回答数: <strong id="total-votes">0</strong> 件</div>
-    <button class="btn-refresh" onclick="loadResults()">🔄 データを更新</button>
+    <div class="btn-actions">
+      <button class="btn-refresh" onclick="loadResults()">🔄 データを更新</button>
+      <button class="btn-delete-all" onclick="clearAllResults()">🗑️ 全データをリセット</button>
+    </div>
   </div>
 
   <div id="loading" class="loading">データを読み込み中...</div>
+  
   <div id="dashboard" style="display: none;">
     <!-- ここに各質問の集計カードが自動生成されます -->
+  </div>
+
+  <!-- 生データ＆個別削除用セクション -->
+  <div id="raw-data-card" class="q-card" style="display: none; margin-top: 40px;">
+    <div class="q-title">📄 回答一覧 (個別削除)</div>
+    <div class="table-wrap" id="raw-data-list"></div>
   </div>
 </div>
 
 <!-- Firebase SDK -->
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
-  import { getFirestore, collection, getDocs } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
+  import { getFirestore, collection, getDocs, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyApCa9WybT_XLI6VlKHFI1vtcaVKUbq-C4",
@@ -143,7 +189,6 @@
   const app = initializeApp(firebaseConfig);
   const db = getFirestore(app);
 
-  // 質問の一覧定義（index.htmlと完全に一致させています）
   const questions = [
     { key: 'grade', title: '担当学年', opts: ['1年', '2年', '3年'] },
     { key: 'role', title: '役職', opts: ['一般', '学年主任', '副主任'] },
@@ -154,28 +199,33 @@
     { key: 'q5', title: '正直課題を出すのがめんどくさいと思ったことがあるか', sub: '(英語)', opts: ['はい', 'いいえ'] }
   ];
 
+  // 1. データの読み込み・集計・一覧表示
   window.loadResults = async function() {
     const loader = document.getElementById('loading');
     const board = document.getElementById('dashboard');
+    const rawCard = document.getElementById('raw-data-card');
     loader.style.display = 'block';
     board.style.display = 'none';
+    rawCard.style.display = 'none';
 
     try {
-      // answersコレクションから全データを取得
       const querySnapshot = await getDocs(collection(db, "answers"));
       const totalDocs = querySnapshot.size;
       document.getElementById('total-votes').textContent = totalDocs;
 
-      // 集計用オブジェクトの初期化
       const counts = {};
       questions.forEach(q => {
         counts[q.key] = {};
         q.opts.forEach(opt => counts[q.key][opt] = 0);
       });
 
-      // データのカウント処理
-      querySnapshot.forEach((doc) => {
-        const data = doc.data();
+      const rawAnswers = [];
+
+      // データのカウント処理 ＆ 生データリスト構築
+      querySnapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        rawAnswers.push({ id: docSnap.id, ...data });
+
         questions.forEach(q => {
           const userAns = data[q.key];
           if (userAns && counts[q.key].hasOwnProperty(userAns)) {
@@ -184,20 +234,17 @@
         });
       });
 
-      // HTMLの生成とレンダリング
+      // グラフのレンダリング
       board.innerHTML = '';
       questions.forEach(q => {
         const card = document.createElement('div');
         card.className = 'q-card';
-
         let subHtml = q.sub ? `<span>${q.sub}</span>` : '';
         let cardHtml = `<div class="q-title">${q.title} ${subHtml}</div>`;
 
         q.opts.forEach(opt => {
           const count = counts[q.key][opt] || 0;
-          // 全体数が0なら0%、それ以外は計算
           const percent = totalDocs > 0 ? Math.round((count / totalDocs) * 100) : 0;
-
           cardHtml += `
             <div class="result-row">
               <div class="row-info">
@@ -210,13 +257,47 @@
             </div>
           `;
         });
-
         card.innerHTML = cardHtml;
         board.appendChild(card);
       });
 
+      // 生データテーブルのレンダリング
+      // タイムスタンプが新しい順にソート
+      rawAnswers.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      
+      let tableHtml = `
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>日時</th><th>学年</th><th>役職</th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th><th>Q5</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+      `;
+      
+      rawAnswers.forEach(ans => {
+        const dateStr = ans.timestamp ? new Date(ans.timestamp).toLocaleString('ja-JP') : '不明';
+        tableHtml += `
+          <tr>
+            <td>${dateStr}</td>
+            <td>${ans.grade || '-'}</td>
+            <td>${ans.role || '-'}</td>
+            <td>${ans.q1 || '-'}</td>
+            <td>${ans.q2 || '-'}</td>
+            <td>${ans.q3 || '-'}</td>
+            <td>${ans.q4 || '-'}</td>
+            <td>${ans.q5 || '-'}</td>
+            <td><button class="btn-delete-single" onclick="deleteSingleAnswer('${ans.id}')">削除</button></td>
+          </tr>
+        `;
+      });
+      tableHtml += `</tbody></table>`;
+      
+      document.getElementById('raw-data-list').innerHTML = rawAnswers.length > 0 ? tableHtml : '<p style="color:var(--text-sub); text-align:center; padding:10px;">データがまだありません</p>';
+
       loader.style.display = 'none';
       board.style.display = 'block';
+      rawCard.style.display = 'block';
 
     } catch (error) {
       console.error("データ取得エラー:", error);
@@ -224,7 +305,50 @@
     }
   };
 
-  // 初回読み込みを実行
+  // 2. 個別削除機能
+  window.deleteSingleAnswer = async function(id) {
+    if (!confirm("この回答データを1件削除しますか？\n削除したデータは元に戻せません。")) return;
+    try {
+      await deleteDoc(doc(db, "answers", id));
+      alert("データを削除しました。");
+      loadResults();
+    } catch (error) {
+      console.error("個別削除エラー:", error);
+      alert("データの削除に失敗しました。");
+    }
+  };
+
+  // 3. 全データ一括リセット機能
+  window.clearAllResults = async function() {
+    if (!confirm("【警告】本当にすべての回答データを完全に削除しますか？\n集計結果はすべて0に戻り、復元はできません。")) return;
+    
+    const loader = document.getElementById('loading');
+    const board = document.getElementById('dashboard');
+    const rawCard = document.getElementById('raw-data-card');
+    loader.textContent = "すべてのデータを削除中...";
+    loader.style.display = 'block';
+    board.style.display = 'none';
+    rawCard.style.display = 'none';
+
+    try {
+      const querySnapshot = await getDocs(collection(db, "answers"));
+      const deletePromises = [];
+      querySnapshot.forEach((docSnap) => {
+        deletePromises.push(deleteDoc(doc(db, "answers", docSnap.id)));
+      });
+      
+      await Promise.all(deletePromises);
+      alert("すべてのデータをクリアしました。次のゲームを開始できます。");
+    } catch (error) {
+      console.error("一括削除エラー:", error);
+      alert("一括削除に失敗しました。セキュリティルールを確認してください。");
+    } finally {
+      loader.textContent = "データを読み込み中...";
+      loadResults();
+    }
+  };
+
+  // 初回読み込み
   window.loadResults();
 </script>
 
