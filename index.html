@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ネプリーグアンケート - 管理画面</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap');
+
+  :root {
+    --bg-color: #0f1115;
+    --card-bg: #1a1d24;
+    --text-main: #f3f4f6;
+    --text-sub: #9ca3af;
+    --accent: #6366f1;
+    --border: #2d3139;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --transition: 0.25s ease;
+  }
+
+  [data-theme="light"] {
+    --bg-color: #f4f6f9;
+    --card-bg: #ffffff;
+    --text-main: #1f2937;
+    --text-sub: #6b7280;
+    --accent: #4f46e5;
+    --border: #e5e7eb;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Inter', 'Noto Sans JP', sans-serif;
+    background: var(--bg-color);
+    color: var(--text-main);
+    min-height: 100vh;
+    padding: 40px 20px;
+    transition: background var(--transition);
+  }
+
+  .container { max-width: 800px; margin: 0 auto; }
+  
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 40px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 20px;
+  }
+  h1 { font-size: 1.5rem; font-weight: 600; }
+  
+  .stats-summary {
+    background: var(--accent);
+    color: #fff;
+    padding: 20px;
+    border-radius: var(--radius-lg);
+    margin-bottom: 30px;
+    font-size: 1.1rem;
+    font-weight: 500;
+    box-shadow: 0 4px 12px rgba(99, 102, 241, 0.2);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .btn-refresh {
+    background: rgba(255, 255, 255, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    color: #fff;
+    padding: 8px 16px;
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    font-size: 0.9rem;
+    font-weight: 600;
+    transition: var(--transition);
+  }
+  .btn-refresh:hover { background: rgba(255, 255, 255, 0.3); }
+
+  .q-card {
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 24px;
+    margin-bottom: 24px;
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+  }
+  .q-title { font-size: 1.05rem; font-weight: 600; margin-bottom: 20px; display: flex; align-items: center; gap: 8px; }
+  .q-title span { color: var(--text-sub); font-size: 0.85em; font-weight: normal; }
+
+  .result-row { margin-bottom: 16px; }
+  .result-row:last-child { margin-bottom: 0; }
+  
+  .row-info { display: flex; justify-content: space-between; font-size: 0.9rem; margin-bottom: 6px; }
+  .opt-text { font-weight: 500; }
+  .opt-count { color: var(--text-sub); }
+
+  /* 集計バー */
+  .bar-container { background: var(--border); height: 12px; border-radius: 6px; overflow: hidden; width: 100%; }
+  .bar-fill { background: var(--accent); height: 100%; width: 0%; transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
+
+  .loading { text-align: center; padding: 40px; color: var(--text-sub); font-size: 1.1rem; }
+  
+  .theme-btn {
+    background: transparent; border: 1px solid var(--border); color: var(--text-main);
+    padding: 6px 12px; border-radius: var(--radius-md); cursor: pointer; font-size: 0.85rem;
+  }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <div class="header">
+    <h1>📊 ネプリーグ 集計ダッシュボード</h1>
+    <button class="theme-btn" onclick="toggleTheme()">表示モード切替</button>
+  </div>
+
+  <div class="stats-summary">
+    <div>現在の総回答数: <strong id="total-votes">0</strong> 件</div>
+    <button class="btn-refresh" onclick="loadResults()">🔄 データを更新</button>
+  </div>
+
+  <div id="loading" class="loading">データを読み込み中...</div>
+  <div id="dashboard" style="display: none;">
+    <!-- ここに各質問の集計カードが自動生成されます -->
+  </div>
+</div>
+
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
+  import { getFirestore, collection, getDocs } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyApCa9WybT_XLI6VlKHFI1vtcaVKUbq-C4",
+    authDomain: "question-2506a.firebaseapp.com",
+    projectId: "question-2506a",
+    storageBucket: "question-2506a.firebasestorage.app",
+    messagingSenderId: "937214412547",
+    appId: "1:937214412547:web:8ceb379d3e938106420b36"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+
+  // 質問の一覧定義（index.htmlと完全に一致させています）
+  const questions = [
+    { key: 'grade', title: '担当学年', opts: ['1年', '2年', '3年'] },
+    { key: 'role', title: '役職', opts: ['一般', '学年主任', '副主任'] },
+    { key: 'q1', title: '授業中に雑談をするかどうか', sub: '(理科)', opts: ['はい', 'いいえ', '分からない'] },
+    { key: 'q2', title: '授業でほぼ毎回生徒を当てる', sub: '(数学)', opts: ['はい', 'いいえ'] },
+    { key: 'q3', title: '結婚しているかどうか', sub: '(全員)', opts: ['結婚している', '恋人がいる', '未婚かつ恋人がいない', '秘密'] },
+    { key: 'q4', title: '怒ったふりをしたことがあるか', sub: '(学年主任・副主任)', opts: ['はい', 'いいえ', '覚えてない'] },
+    { key: 'q5', title: '正直課題を出すのがめんどくさいと思ったことがあるか', sub: '(英語)', opts: ['はい', 'いいえ'] }
+  ];
+
+  window.loadResults = async function() {
+    const loader = document.getElementById('loading');
+    const board = document.getElementById('dashboard');
+    loader.style.display = 'block';
+    board.style.display = 'none';
+
+    try {
+      // answersコレクションから全データを取得
+      const querySnapshot = await getDocs(collection(db, "answers"));
+      const totalDocs = querySnapshot.size;
+      document.getElementById('total-votes').textContent = totalDocs;
+
+      // 集計用オブジェクトの初期化
+      const counts = {};
+      questions.forEach(q => {
+        counts[q.key] = {};
+        q.opts.forEach(opt => counts[q.key][opt] = 0);
+      });
+
+      // データのカウント処理
+      querySnapshot.forEach((doc) => {
+        const data = doc.data();
+        questions.forEach(q => {
+          const userAns = data[q.key];
+          if (userAns && counts[q.key].hasOwnProperty(userAns)) {
+            counts[q.key][userAns]++;
+          }
+        });
+      });
+
+      // HTMLの生成とレンダリング
+      board.innerHTML = '';
+      questions.forEach(q => {
+        const card = document.createElement('div');
+        card.className = 'q-card';
+
+        let subHtml = q.sub ? `<span>${q.sub}</span>` : '';
+        let cardHtml = `<div class="q-title">${q.title} ${subHtml}</div>`;
+
+        q.opts.forEach(opt => {
+          const count = counts[q.key][opt] || 0;
+          // 全体数が0なら0%、それ以外は計算
+          const percent = totalDocs > 0 ? Math.round((count / totalDocs) * 100) : 0;
+
+          cardHtml += `
+            <div class="result-row">
+              <div class="row-info">
+                <span class="opt-text">${opt}</span>
+                <span class="opt-count">${count}票 (${percent}%)</span>
+              </div>
+              <div class="bar-container">
+                <div class="bar-fill" style="width: ${percent}%"></div>
+              </div>
+            </div>
+          `;
+        });
+
+        card.innerHTML = cardHtml;
+        board.appendChild(card);
+      });
+
+      loader.style.display = 'none';
+      board.style.display = 'block';
+
+    } catch (error) {
+      console.error("データ取得エラー:", error);
+      loader.textContent = "データの取得に失敗しました。設定を確認してください。";
+    }
+  };
+
+  // 初回読み込みを実行
+  window.loadResults();
+</script>
+
+<script>
+  function initTheme() {
+    const savedTheme = localStorage.getItem('theme') || 'dark';
+    document.documentElement.setAttribute('data-theme', savedTheme);
+  }
+  window.toggleTheme = function() {
+    const currentTheme = document.documentElement.getAttribute('data-theme');
+    const newTheme = currentTheme === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', newTheme);
+    localStorage.setItem('theme', newTheme);
+  };
+  initTheme();
+</script>
+</body>
+</html>
